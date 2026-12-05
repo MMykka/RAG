@@ -197,7 +197,9 @@ Run it by hand from `backend/`:
 ```
 If `pg_dump` is not installed, the script runs it inside the `postgres:17` Docker image instead (Docker must be running). The password reaches `pg_dump` only through the `PGPASSWORD` environment variable.
 
-**Daily job (Windows):** a Task Scheduler task "RAG daily database backup" runs the command above every day at 03:00 (or as soon as the PC is on, if it was off) and appends its output to `backups/backup.log`. Check it with `Get-ScheduledTaskInfo -TaskName "RAG daily database backup"` (`LastTaskResult` 0 = ok). On a Linux server use a cron line instead, e.g. `0 3 * * * cd /srv/rag/backend && .venv/bin/python -m scripts.backup_database >> ../backups/backup.log 2>&1`.
+**When to back up:**
+- **During development:** by hand, before anything risky, above all before `alembic upgrade` / `downgrade` (a downgrade drops tables) or a script that deletes data. There is no daily job on the development PCs: the data only changes when the app is used, and a laptop is often off or has Docker closed at night (a Task Scheduler job was tried and removed for that reason).
+- **On the live server:** a daily job, since the server runs all the time and real users' chats change every day. On Linux a cron line, e.g. `0 3 * * * cd /srv/rag/backend && .venv/bin/python -m scripts.backup_database >> ../backups/backup.log 2>&1`. Install the PostgreSQL 17 client there, so the job does not depend on Docker being up.
 
 **Restore** into an empty PostgreSQL 17 that has pgvector (e.g. the `pgvector/pgvector:pg17` image):
 ```powershell
