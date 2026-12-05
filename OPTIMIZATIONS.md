@@ -16,6 +16,7 @@ Newest at the bottom. "Trip" = one round trip between the backend and the databa
 | 7 | 2026-11-27 | Database | App connects through the Supabase Transaction pooler (6543) instead of the Session pooler (5432) | root `.env` (`DATABASE_URL`), `.env.example` | 25 parallel connections: 6 ok / 19 refused -> 25/25 ok; 40 parallel health checks: 5 x 503 -> 0; trip unchanged (62 vs 63 ms) |
 | 8 | 2026-11-27 | Backend | Cache the chat list and stats per user (Redis, 60 s TTL, cleared on every change) | `backend/app/services/cache.py`, `backend/app/routers/conversations.py`, `stats.py`, `stream.py` | Repeat reads: list 149 -> 5 ms, stats 122 -> 5 ms (no database trip) |
 | 9 | 2026-11-27 | Backend | Also cache an opened chat (with its messages) in the same per-user entry | `backend/app/routers/conversations.py` (`get_chat_id`) | Reopening a 10-message chat: 120 -> 3 ms |
+| 10 | 2026-12-01 | LLM | Tested `OLLAMA_NUM_PARALLEL` 1 / 2 / 4 with 4 chats at once (CPU only, no GPU) | Ollama setting (not changed) | All 4 done in 55 s (1) vs 80 s (2) vs 121 s (4); keep 1 on CPU, re-test on a GPU server |
 
 **Backend changes:** #3 (`expire_on_commit=False`, no `db.refresh`, `passive_deletes=True`), #5 (`pool_recycle` instead of `pool_pre_ping`), #6 (one query per request), #8 (list/stats cache), #9 (opened chats cached too).
 **Frontend changes:** #2 ("+" without reload) and #4 (show first, correct after on send and delete).
@@ -127,6 +128,22 @@ Question: is the `chunks` table with an HNSW index (`ix_chunks_embedding`, `vect
 | `halfvec(768)` instead of `vector(768)` | half the storage, ~1 ms | Skipped: not needed at this size; needs a migration |
 | Tune `hnsw.ef_search` (default 40) | ~1 ms | Skipped: only matters once the index is in use on many rows |
 | Separate vector database or in-memory FAISS | a few ms | Rejected: `RAG_Tech_Stack.md` chose pgvector so chats and embeddings live in one database; the ~55 ms trip would stay anyway |
+
+## 10. LLM: OLLAMA_NUM_PARALLEL on a CPU-only PC (tested 2026-12-01, not changed)
+
+**Question:** does letting Ollama answer several chats at the same time (`OLLAMA_NUM_PARALLEL`) make it faster when many people ask at once?
+
+**Setup:** the CCINTL PC (Intel i5-1135G7, 4 cores / 8 threads, 16 GB RAM, Intel Iris Xe: no NVIDIA GPU, so `llama3.2` runs on the CPU). Ollama 0.21.0 restarted with each value; 4 chats sent at the same moment straight to Ollama (a RAG-like prompt of ~300 tokens, 48 answer tokens each); model warmed up first so loading is not measured. Round 1 was re-run because the first try overlapped with Docker image downloads.
+
+| `OLLAMA_NUM_PARALLEL` | First word (fastest / median / slowest) | All 4 finished | Answer tokens/s overall |
+|---|---|---|---|
+| 1 | 26 / 37 / 48 s | **55 s** | **3.2** |
+| 2 | 28 / 62 / 69 s | 80 s | 2.3 |
+| 4 | 25 / 100 / 100 s | 121 s | 1.6 |
+
+**Result:** on a CPU, parallel answers only share the same 4 cores and add overhead, so everything gets slower: with 4 slots every user waits ~100 s for the first word instead of 26-48 s. Keep `OLLAMA_NUM_PARALLEL` unset/1 on this kind of machine; requests queue inside Ollama, and the app's `MAX_GENERATIONS` cap (4) plus the "server busy" 503 stop the queue from growing. **Re-test on the live server if it has a GPU**, where parallel slots usually do raise throughput (each slot also needs memory for its own context).
+
+**Also seen:** the first question of a batch pays ~25 s to read the prompt on this CPU; later questions with the same document text start faster because Ollama reuses the already-read prompt.
 
 ## Open follow-ups
 

@@ -10,6 +10,8 @@
 # - Uses DATABASE_URL_DIRECT (Session pooler, port 5432): pg_dump does not work through the
 #   Transaction pooler (6543). The password goes to pg_dump through the PGPASSWORD environment
 #   variable, so it is never on the command line (where other programs could see it) or printed.
+# - If pg_dump is not installed, it runs pg_dump inside the postgres:17 Docker image instead
+#   (Docker must be running). The file still lands in backups/.
 #
 # Check a backup:   pg_restore --list backups\rag-....dump
 # Restore (into an empty PostgreSQL 17 database that has pgvector available):
@@ -31,14 +33,26 @@ SUFFIX = ".dump"
 KEEP = int(os.environ.get("BACKUP_KEEP", "14"))
 # where winget installs PostgreSQL 17 on Windows (it does not add it to PATH)
 WINDOWS_PG_BIN = Path(r"C:\Program Files\PostgreSQL\17\bin")
+# used when pg_dump is not installed: same major version as the Supabase database
+PG_IMAGE = "postgres:17"
 
 
-def find_pg_dump() -> str:
-    # PG_DUMP in .env wins, then PATH, then the default Windows install folder
+def find_pg_dump() -> str | None:
+    # PG_DUMP in .env wins, then PATH, then the default Windows install folder.
+    # None = not installed: main() then runs pg_dump inside Docker instead.
     for candidate in [os.environ.get("PG_DUMP"), shutil.which("pg_dump"), WINDOWS_PG_BIN / "pg_dump.exe"]:
         if candidate and Path(candidate).is_file():
             return str(candidate)
-    sys.exit("pg_dump not found: install PostgreSQL 17 (winget install PostgreSQL.PostgreSQL.17) or set PG_DUMP in .env")
+    return None
+
+
+def in_docker(args: list[str], outfile: Path) -> list[str]:
+    # Run the same pg_dump command inside the official postgres:17 image (no install needed).
+    # The backups folder is mounted at /backups, so the file still lands in backups/ on this PC.
+    # "-e PGPASSWORD" without a value copies it from our environment: the password is never in the arguments.
+    inner = ["pg_dump"] + args[1:-1] + [f"/backups/{outfile.name}"]  # last arg was the --file path
+    return ["docker", "run", "--rm", "-e", "PGPASSWORD", "-e", "PGSSLMODE",
+            "-v", f"{outfile.parent}:/backups", PG_IMAGE] + inner
 
 
 def build_command(database_url: str, outfile: Path, pg_dump: str = "pg_dump") -> tuple[list[str], dict]:
@@ -73,7 +87,13 @@ def prune(folder: Path, keep: int) -> list[Path]:
 def main() -> None:
     BACKUP_DIR.mkdir(exist_ok=True)
     outfile = BACKUP_DIR / f"{PREFIX}{datetime.now():%Y-%m-%d-%H%M}{SUFFIX}"
-    args, env = build_command(settings.database_url_direct, outfile, find_pg_dump())
+    pg_dump = find_pg_dump()
+    args, env = build_command(settings.database_url_direct, outfile, pg_dump or "pg_dump")
+    if pg_dump is None:
+        if shutil.which("docker") is None:
+            sys.exit("pg_dump not found and Docker not available: install PostgreSQL 17 "
+                     "(winget install PostgreSQL.PostgreSQL.17), set PG_DUMP in .env, or install Docker")
+        args = in_docker(args, outfile)
 
     result = subprocess.run(args, env=env, capture_output=True, text=True)
     if result.returncode != 0:

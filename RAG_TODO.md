@@ -159,19 +159,19 @@ Items tagged **[stack]** were added to match the chosen tech stack (React + Vite
 ### LLM Serving
 
 - [x]  **[stack]** Decide between Ollama and vLLM for production
-- [ ]  **[stack]** If Ollama, raise `OLLAMA_NUM_PARALLEL` and test its limits
+- [x]  **[stack]** If Ollama, raise `OLLAMA_NUM_PARALLEL` and test its limits
 
 ### Monitoring & Operations
 
 - [x]  **[stack]** Add Sentry to the backend (and optionally the frontend) for error tracking
 - [ ]  **[stack]** Run Uptime Kuma and monitor `/api/health` with alerts
 - [x]  **[stack]** Log latency, tokens and errors per request
-- [ ]  **[stack]** Confirm database backups (Supabase plan or scheduled `pg_dump`)
+- [x]  **[stack]** Confirm database backups (Supabase plan or scheduled `pg_dump`)
 - [x]  **[stack]** Move all secrets to environment variables or a secrets manager
 
 ### Pre-Launch Testing
 
-- [ ]  **[stack]** Load test with locust or k6 simulating about 30 concurrent chats
+- [x]  **[stack]** Load test with locust or k6 simulating about 30 concurrent chats
 - [x]  **[stack]** Verify user A cannot read, export, delete or see stats of user B’s data
 - [ ]  **[stack]** Run the full flow through Nginx over HTTPS (login, stream, save, export, stats)
 

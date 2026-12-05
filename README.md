@@ -176,6 +176,35 @@ All secrets live in the root `.env` file, one per machine, and nowhere else. It 
 - **`SECRET_KEY`:** generate a new one and restart the backend. Every login token stops working, so everyone has to log in again.
 - **Sentry DSN:** create a new client key in Sentry, delete the old one, and update `SENTRY_DSN`.
 
+## Uptime monitoring (Uptime Kuma)
+
+`docker compose up -d` also starts Uptime Kuma. Its dashboard is at http://localhost:3001 and only opens on the machine itself (it is an admin page). One-time setup in the browser:
+
+1. Create the admin login on the first visit (a strong password; it is stored only in Kuma's Docker volume).
+2. **Settings > Notifications > Setup Notification > Email (SMTP)**: enter the mail server, port, login and the address that should get alerts, then **Test**. Tick "Default enabled" so every monitor uses it.
+3. **Add New Monitor**: type HTTP(s), name `RAG health`, URL `http://nginx/api/health` (Docker's internal name for Nginx, so the whole path Nginx > backend > database is checked), interval 60 s, retries 1.
+4. Check the alert: `docker compose stop backend`, wait for the "down" email, then `docker compose start backend` and wait for the "up" email.
+
+The health check returns 503 when the database is unreachable, so a database outage alerts too.
+
+## Backups
+
+The Supabase Free plan keeps no backups of its own, so `backend/scripts/backup_database.py` makes them with `pg_dump`: only the app's tables (users, conversations, messages, chunks, alembic_version) and the pgvector extension, into `backups/rag-YYYY-MM-DD-HHMM.dump` in the project root (gitignored). It keeps the newest 14 and deletes older ones.
+
+Run it by hand from `backend/`:
+```powershell
+.venv\Scripts\python.exe -m scripts.backup_database
+```
+If `pg_dump` is not installed, the script runs it inside the `postgres:17` Docker image instead (Docker must be running). The password reaches `pg_dump` only through the `PGPASSWORD` environment variable.
+
+**Daily job (Windows):** a Task Scheduler task "RAG daily database backup" runs the command above every day at 03:00 (or as soon as the PC is on, if it was off) and appends its output to `backups/backup.log`. Check it with `Get-ScheduledTaskInfo -TaskName "RAG daily database backup"` (`LastTaskResult` 0 = ok). On a Linux server use a cron line instead, e.g. `0 3 * * * cd /srv/rag/backend && .venv/bin/python -m scripts.backup_database >> ../backups/backup.log 2>&1`.
+
+**Restore** into an empty PostgreSQL 17 that has pgvector (e.g. the `pgvector/pgvector:pg17` image):
+```powershell
+pg_restore --no-owner --no-privileges --dbname <target database> backups\rag-....dump
+```
+On a fresh database pg_restore reports `schema "public" already exists`; that one error is harmless. Restore tested 2026-12-01: row counts equal the live database and vector search works on the copy.
+
 ## Database migrations (Alembic)
 
 Alembic keeps the database tables in sync with the models in `backend/app/models/`. You only need it when the **structure** changes (a new table or column). Saving users, chats and messages is normal app code and needs no migration.

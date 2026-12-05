@@ -3,7 +3,8 @@
 #   docker compose logs backend       (see the backend's output)
 #   docker compose down               (stop)
 #
-# Services: backend (FastAPI), nginx (front door), redis (rate limits / cache, used in later items).
+# Services: backend (FastAPI), nginx (front door), redis (rate limits / cache),
+# uptime-kuma (watches /api/health and alerts when the site is down).
 # Ollama is NOT in here: for now it runs directly on the PC/server, and the backend reaches it
 # through host.docker.internal. Where Ollama is hosted live is decided later.
 
@@ -52,5 +53,22 @@ services:
       - redis-data:/data
     restart: unless-stopped
 
+  uptime-kuma:
+    # Checks the site every minute and sends an alert (email) when it is down.
+    # Dashboard: http://localhost:3001 (first visit: create the admin login).
+    # Monitor URL to add there: http://nginx/api/health (inside Docker's network, through Nginx,
+    # so a broken Nginx, backend or database all show as "down").
+    image: louislam/uptime-kuma:2
+    ports:
+      # 127.0.0.1 = only reachable from this machine, not from the network (it is an admin page).
+      - "127.0.0.1:3001:3001"
+    volumes:
+      # Keeps monitors, alert settings and history when the container is replaced.
+      - uptime-kuma-data:/app/data
+    depends_on:
+      - nginx
+    restart: unless-stopped
+
 volumes:
   redis-data:
+  uptime-kuma-data:
